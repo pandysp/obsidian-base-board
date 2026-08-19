@@ -669,24 +669,60 @@ export class CardManager {
       return;
     }
 
-    const overrides = (fm: Record<string, unknown>) => {
-      const newItemProps = this.view.config?.get("newItemProperties");
-      if (newItemProps && typeof newItemProps === "object") {
-        const props = newItemProps as Record<string, unknown>;
-        for (const k of Object.keys(props)) {
-          if (k !== "__proto__" && k !== "constructor") {
-            fm[k] = props[k];
-          }
+    const formulaGroup = groupByProp.startsWith("formula.");
+
+    const applyProps = (fm: Record<string, unknown>, props: unknown) => {
+      if (!props || typeof props !== "object") return;
+      const map = props as Record<string, unknown>;
+      for (const k of Object.keys(map)) {
+        if (k !== "__proto__" && k !== "constructor") {
+          fm[k] = map[k];
         }
       }
-      this.view.applyGroupByValue(fm, groupByProp, columnName);
-      fm[ORDER_PROPERTY] = targetOrder;
     };
+
+    const overrides = (fm: Record<string, unknown>) => {
+      applyProps(fm, this.view.config?.get("newItemProperties"));
+      // Per-column defaults (newItemPropertiesByColumn) — on formula-grouped
+      // boards the column can't be stored, so these prefill the data that
+      // makes the formula place the new card into the clicked column.
+      const byColumn = this.view.config?.get("newItemPropertiesByColumn");
+      if (byColumn && typeof byColumn === "object") {
+        applyProps(fm, (byColumn as Record<string, unknown>)[columnName]);
+      }
+      // A formula property is computed, never stored — writing it (or a
+      // manual order key) into frontmatter would only pollute the note.
+      if (!formulaGroup) {
+        this.view.applyGroupByValue(fm, groupByProp, columnName);
+        fm[ORDER_PROPERTY] = targetOrder;
+      }
+    };
+
+    // In file.h1 title mode the typed name must become the note's first H1 —
+    // otherwise the card would display the template's placeholder heading.
+    // createFileForView doesn't return the file, so capture it via a
+    // one-shot create listener scoped to this call.
+    let createdFile: TFile | null = null;
+    const captureCreate = this.view.app.vault.on("create", (f) => {
+      if (f instanceof TFile) createdFile = f;
+    });
 
     try {
       await this.view.createFileForView(title, overrides);
+      if (
+        this.view.config.get("cardTitleProperty") === "file.h1" &&
+        createdFile
+      ) {
+        await this.view.app.vault.process(createdFile, (content) =>
+          /^#\s.*$/m.test(content)
+            ? content.replace(/^#\s.*$/m, `# ${title}`)
+            : `${content.replace(/\s+$/, "")}\n\n# ${title}\n`,
+        );
+      }
     } catch (err) {
       new Notice(`Failed to create card: ${String(err)}`);
+    } finally {
+      this.view.app.vault.offref(captureCreate);
     }
   }
 
