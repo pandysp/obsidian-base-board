@@ -748,6 +748,7 @@ export class KanbanView extends BasesView implements HoverParent {
     if (!groupByProp) {
       throw new Error("Cannot move a card without a group by property");
     }
+    const formulaGroup = groupByProp.startsWith("formula.");
 
     // Snapshot the selection NOW, before any async work or re-render can clear it
     const selectedSnapshot = new Set(this.selectedCards);
@@ -772,6 +773,15 @@ export class KanbanView extends BasesView implements HoverParent {
     }
 
     const pathsToMove = isMultiDrag ? [filePath, ...otherSelected] : [filePath];
+    if (
+      formulaGroup &&
+      targetColumnName !== "Done" &&
+      pathsToMove.some(
+        (path) => this.getCardSourceColumn(path) !== targetColumnName,
+      )
+    ) {
+      throw new Error("Formula-grouped cards can only move to Done");
+    }
     for (const path of pathsToMove) {
       this.optimisticMoves.set(path, targetColumnName);
     }
@@ -788,7 +798,11 @@ export class KanbanView extends BasesView implements HoverParent {
           return this.app.fileManager.processFrontMatter(
             file,
             (fm: Record<string, unknown>) => {
-              this.applyGroupByValue(fm, groupByProp, targetColumnName);
+              if (formulaGroup) {
+                fm.done = true;
+              } else {
+                this.applyGroupByValue(fm, groupByProp, targetColumnName);
+              }
             },
           );
         });
@@ -796,7 +810,9 @@ export class KanbanView extends BasesView implements HoverParent {
 
         // 2. Update only the moved cards when the column already uses string
         // fractional keys. Numeric legacy columns are migrated once, in DOM order.
-        await this.writeCardOrder(fullOrderedPaths, pathsToMove);
+        if (!formulaGroup) {
+          await this.writeCardOrder(fullOrderedPaths, pathsToMove);
+        }
       });
     } catch (error) {
       this.clearOptimisticMoves(pathsToMove, targetColumnName);

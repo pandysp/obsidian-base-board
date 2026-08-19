@@ -275,12 +275,23 @@ export class CardManager {
 
     const titleEl = cardEl.createDiv({ cls: "base-board-card-title" });
 
-    // Respect cardTitleProperty if configured — use a frontmatter property
-    // (e.g. "title") as the card heading instead of the filename.
+    // Respect cardTitleProperty if configured — use the first H1 or a
+    // frontmatter property (e.g. "title") instead of the filename.
     let cardTitle = entry.file?.basename ?? "Untitled";
     const titleProp = this.view.config.get("cardTitleProperty") as
       string | undefined;
-    if (titleProp) {
+    if (titleProp === "file.h1") {
+      const file = entry.file
+        ? this.view.app.vault.getAbstractFileByPath(entry.file.path)
+        : null;
+      const firstH1 =
+        file instanceof TFile
+          ? this.view.app.metadataCache
+              .getFileCache(file)
+              ?.headings?.find((heading) => heading.level === 1)
+          : null;
+      cardTitle = firstH1?.heading ?? `Missing H1 — ${cardTitle}`;
+    } else if (titleProp) {
       const propId = titleProp.startsWith("note.")
         ? titleProp
         : `note.${titleProp}`;
@@ -405,25 +416,35 @@ export class CardManager {
         ? this.getCardCoverSrc(resolvedFile, coverProperty)
         : null;
     const titleProperty = this.view.config.get("cardTitleProperty");
-    const titleValue =
-      typeof titleProperty === "string"
-        ? entry.getValue(
-            (titleProperty.startsWith("note.")
-              ? titleProperty
-              : `note.${titleProperty}`) as BasesPropertyId,
-          )
-        : null;
+    let cardTitle = file?.basename ?? "Untitled";
+    if (titleProperty === "file.h1") {
+      const firstH1 =
+        resolvedFile instanceof TFile
+          ? this.view.app.metadataCache
+              .getFileCache(resolvedFile)
+              ?.headings?.find((heading) => heading.level === 1)
+          : null;
+      cardTitle = firstH1?.heading ?? `Missing H1 — ${cardTitle}`;
+    } else if (typeof titleProperty === "string") {
+      const titleValue = entry.getValue(
+        (titleProperty.startsWith("note.")
+          ? titleProperty
+          : `note.${titleProperty}`) as BasesPropertyId,
+      );
+      if (
+        titleValue &&
+        !(titleValue instanceof NullValue) &&
+        titleValue.isTruthy()
+      ) {
+        cardTitle = formatValueForChip(titleValue);
+      }
+    }
 
     return JSON.stringify({
       path: file?.path ?? "",
       basename: file?.basename ?? "",
       cover,
-      title:
-        titleValue &&
-        !(titleValue instanceof NullValue) &&
-        titleValue.isTruthy()
-          ? formatValueForChip(titleValue)
-          : (file?.basename ?? "Untitled"),
+      title: cardTitle,
       visibleProperties,
       tags,
       tagColors: this.view.tags.getColors(),
