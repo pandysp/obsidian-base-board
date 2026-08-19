@@ -701,10 +701,20 @@ export class CardManager {
     // In file.h1 title mode the typed name must become the note's first H1 —
     // otherwise the card would display the template's placeholder heading.
     // createFileForView doesn't return the file, so capture it via a
-    // one-shot create listener scoped to this call.
+    // one-shot create listener scoped to this call. Only accept a markdown
+    // file named after the typed title (Obsidian dedupes to "title 1", …):
+    // other processes may create unrelated files during the await, and
+    // rewriting their H1 would corrupt them. If sanitization renames the
+    // file beyond recognition we skip the H1 write — fail safe.
     let createdFile: TFile | null = null;
     const captureCreate = this.view.app.vault.on("create", (f) => {
-      if (f instanceof TFile) createdFile = f;
+      if (
+        f instanceof TFile &&
+        f.extension === "md" &&
+        f.basename.startsWith(title)
+      ) {
+        createdFile = f;
+      }
     });
 
     try {
