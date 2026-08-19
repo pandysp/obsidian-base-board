@@ -103,6 +103,13 @@ export class CardManager {
     const cardEl =
       existingCardEl ?? cardsEl.createDiv({ cls: "base-board-card" });
     const renderVersion = this.getRenderVersion(entry);
+    const titleProp = this.view.config.get("cardTitleProperty") as
+      string | undefined;
+    if (titleProp === "file.h1") {
+      cardEl.dataset.fileName = entry.file?.basename ?? "Untitled";
+    } else {
+      delete cardEl.dataset.fileName;
+    }
 
     if (existingCardEl) {
       cardsEl.appendChild(cardEl);
@@ -278,8 +285,6 @@ export class CardManager {
     // Respect cardTitleProperty if configured — use the first H1 or a
     // frontmatter property (e.g. "title") instead of the filename.
     let cardTitle = entry.file?.basename ?? "Untitled";
-    const titleProp = this.view.config.get("cardTitleProperty") as
-      string | undefined;
     if (titleProp === "file.h1") {
       const file = entry.file
         ? this.view.app.vault.getAbstractFileByPath(entry.file.path)
