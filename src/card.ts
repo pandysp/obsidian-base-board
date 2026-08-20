@@ -488,6 +488,29 @@ export class CardManager {
     if (!file || !(file instanceof TFile)) return;
 
     const menu = new Menu();
+    const openCard = () => {
+      const openBehavior = this.view.getCardOpenBehavior();
+      if (openBehavior === "split") {
+        if (
+          this.view.detailLeaf &&
+          this.view.isLeafAttached(this.view.detailLeaf)
+        ) {
+          void this.view.detailLeaf.openFile(file);
+        } else {
+          this.view.detailLeaf = this.view.app.workspace.getLeaf(
+            "split",
+            "vertical",
+          );
+          void this.view.detailLeaf.openFile(file);
+        }
+      } else if (openBehavior === "tab") {
+        void this.view.app.workspace.getLeaf("tab").openFile(file);
+      } else if (openBehavior === "active") {
+        void this.view.app.workspace.getLeaf(false).openFile(file);
+      } else {
+        new CardDetailModal(this.view.app, file, this.view).open();
+      }
+    };
 
     menu.addItem((item) => {
       item
@@ -499,32 +522,7 @@ export class CardManager {
     });
 
     menu.addItem((item) => {
-      item
-        .setTitle("Open")
-        .setIcon("lucide-file-text")
-        .onClick(() => {
-          const openBehavior = this.view.getCardOpenBehavior();
-          if (openBehavior === "split") {
-            if (
-              this.view.detailLeaf &&
-              this.view.isLeafAttached(this.view.detailLeaf)
-            ) {
-              void this.view.detailLeaf.openFile(file);
-            } else {
-              this.view.detailLeaf = this.view.app.workspace.getLeaf(
-                "split",
-                "vertical",
-              );
-              void this.view.detailLeaf.openFile(file);
-            }
-          } else if (openBehavior === "tab") {
-            void this.view.app.workspace.getLeaf("tab").openFile(file);
-          } else if (openBehavior === "active") {
-            void this.view.app.workspace.getLeaf(false).openFile(file);
-          } else {
-            new CardDetailModal(this.view.app, file, this.view).open();
-          }
-        });
+      item.setTitle("Open").setIcon("lucide-file-text").onClick(openCard);
     });
 
     menu.addItem((item) => {
@@ -538,16 +536,13 @@ export class CardManager {
 
     menu.addSeparator();
 
-    if (this.view.config.get("cardTitleProperty") !== "file.h1") {
-      menu.addItem((item) => {
-        item
-          .setTitle("Rename")
-          .setIcon("lucide-pencil")
-          .onClick(() => {
-            this.startCardRename(titleEl, file);
-          });
-      });
-    }
+    const renameCard =
+      this.view.config.get("cardTitleProperty") === "file.h1"
+        ? openCard
+        : () => this.startCardRename(titleEl, file);
+    menu.addItem((item) => {
+      item.setTitle("Rename").setIcon("lucide-pencil").onClick(renameCard);
+    });
 
     menu.addItem((item) => {
       item
@@ -733,10 +728,7 @@ export class CardManager {
             `Expected one created card for "${title}", found ${createdFiles.size}`,
           );
         }
-        const createdFile = createdFiles.values().next().value;
-        if (!(createdFile instanceof TFile)) {
-          throw new Error(`Could not identify the created card for "${title}"`);
-        }
+        const createdFile = createdFiles.values().next().value!;
         await this.view.app.vault.process(createdFile, (content) =>
           withFirstH1(content, title),
         );
