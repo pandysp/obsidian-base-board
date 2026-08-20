@@ -14,7 +14,12 @@ import {
   Platform,
 } from "obsidian";
 import { KanbanView } from "./kanban-view";
-import { ORDER_PROPERTY, sanitizeFilename } from "./constants";
+import {
+  matchesCreatedCardBasename,
+  ORDER_PROPERTY,
+  sanitizeFilename,
+  withFirstH1,
+} from "./constants";
 import { relativeLuminance } from "./color-utils";
 import type { OrderValue } from "./order";
 import { CardDetailModal } from "./card-detail-modal";
@@ -284,28 +289,13 @@ export class CardManager {
 
     // Respect cardTitleProperty if configured — use the first H1 or a
     // frontmatter property (e.g. "title") instead of the filename.
-    let cardTitle = entry.file?.basename ?? "Untitled";
-    if (titleProp === "file.h1") {
-      const file = entry.file
-        ? this.view.app.vault.getAbstractFileByPath(entry.file.path)
-        : null;
-      const firstH1 =
-        file instanceof TFile
-          ? this.view.app.metadataCache
-              .getFileCache(file)
-              ?.headings?.find((heading) => heading.level === 1)
-          : null;
-      cardTitle = firstH1?.heading ?? `Missing H1 — ${cardTitle}`;
-    } else if (titleProp) {
-      const propId = titleProp.startsWith("note.")
-        ? titleProp
-        : `note.${titleProp}`;
-      const tv = entry.getValue(propId as BasesPropertyId);
-      if (tv && !(tv instanceof NullValue) && tv.isTruthy()) {
-        cardTitle = formatValueForChip(tv);
-      }
-    }
-    titleEl.createSpan({ text: cardTitle });
+    titleEl.createSpan({
+      text: this.resolveCardTitle(
+        entry,
+        file instanceof TFile ? file : null,
+        titleProp,
+      ),
+    });
 
     // ---- Edit button (visible on hover) ----
     const editBtn = cardEl.createDiv({ cls: "base-board-card-edit-btn" });
@@ -389,6 +379,33 @@ export class CardManager {
     }
   }
 
+  private resolveCardTitle(
+    entry: BasesEntry,
+    file: TFile | null,
+    titleProperty: unknown,
+  ): string {
+    const fallback = entry.file?.basename ?? "Untitled";
+    if (titleProperty === "file.h1") {
+      const firstH1 = file
+        ? this.view.app.metadataCache
+            .getFileCache(file)
+            ?.headings?.find((heading) => heading.level === 1)
+        : null;
+      return firstH1?.heading ?? `Missing H1 — ${fallback}`;
+    }
+    if (typeof titleProperty !== "string") return fallback;
+
+    const propertyId = (
+      titleProperty.startsWith("note.")
+        ? titleProperty
+        : `note.${titleProperty}`
+    ) as BasesPropertyId;
+    const value = entry.getValue(propertyId);
+    return value && !(value instanceof NullValue) && value.isTruthy()
+      ? formatValueForChip(value)
+      : fallback;
+  }
+
   private getRenderVersion(entry: BasesEntry): string {
     const file = entry.file;
     const groupByProp = this.view.getGroupByProperty();
@@ -420,30 +437,11 @@ export class CardManager {
       resolvedFile instanceof TFile && coverProperty
         ? this.getCardCoverSrc(resolvedFile, coverProperty)
         : null;
-    const titleProperty = this.view.config.get("cardTitleProperty");
-    let cardTitle = file?.basename ?? "Untitled";
-    if (titleProperty === "file.h1") {
-      const firstH1 =
-        resolvedFile instanceof TFile
-          ? this.view.app.metadataCache
-              .getFileCache(resolvedFile)
-              ?.headings?.find((heading) => heading.level === 1)
-          : null;
-      cardTitle = firstH1?.heading ?? `Missing H1 — ${cardTitle}`;
-    } else if (typeof titleProperty === "string") {
-      const titleValue = entry.getValue(
-        (titleProperty.startsWith("note.")
-          ? titleProperty
-          : `note.${titleProperty}`) as BasesPropertyId,
-      );
-      if (
-        titleValue &&
-        !(titleValue instanceof NullValue) &&
-        titleValue.isTruthy()
-      ) {
-        cardTitle = formatValueForChip(titleValue);
-      }
-    }
+    const cardTitle = this.resolveCardTitle(
+      entry,
+      resolvedFile instanceof TFile ? resolvedFile : null,
+      this.view.config.get("cardTitleProperty"),
+    );
 
     return JSON.stringify({
       path: file?.path ?? "",
@@ -540,14 +538,16 @@ export class CardManager {
 
     menu.addSeparator();
 
-    menu.addItem((item) => {
-      item
-        .setTitle("Rename")
-        .setIcon("lucide-pencil")
-        .onClick(() => {
-          this.startCardRename(titleEl, file);
-        });
-    });
+    if (this.view.config.get("cardTitleProperty") !== "file.h1") {
+      menu.addItem((item) => {
+        item
+          .setTitle("Rename")
+          .setIcon("lucide-pencil")
+          .onClick(() => {
+            this.startCardRename(titleEl, file);
+          });
+      });
+    }
 
     menu.addItem((item) => {
       item
@@ -592,7 +592,6 @@ export class CardManager {
           new Notice(`Rename failed: ${String(err)}`);
         }
       }
-      // Re-render will pick up the new name via onDataUpdated
       this.view.scheduleRender();
     };
 
@@ -675,6 +674,9 @@ export class CardManager {
     }
 
     const formulaGroup = groupByProp.startsWith("formula.");
+    const formulaDoneProperty = formulaGroup
+      ? this.view.getFormulaDoneProperty()
+      : null;
 
     const applyProps = (fm: Record<string, unknown>, props: unknown) => {
       if (!props || typeof props !== "object") return;
@@ -695,9 +697,10 @@ export class CardManager {
       if (byColumn && typeof byColumn === "object") {
         applyProps(fm, (byColumn as Record<string, unknown>)[columnName]);
       }
-      // A formula property is computed, never stored — writing it (or a
-      // manual order key) into frontmatter would only pollute the note.
-      if (!formulaGroup) {
+      // The explicit formulaDoneProperty opt-in makes this a derived-column
+      // completion board. Other formula boards retain upstream write/order
+      // behavior.
+      if (!formulaDoneProperty) {
         this.view.applyGroupByValue(fm, groupByProp, columnName);
         fm[ORDER_PROPERTY] = targetOrder;
       }
@@ -709,29 +712,33 @@ export class CardManager {
     // one-shot create listener scoped to this call. Only accept a markdown
     // file named after the typed title (Obsidian dedupes to "title 1", …):
     // other processes may create unrelated files during the await, and
-    // rewriting their H1 would corrupt them. If sanitization renames the
-    // file beyond recognition we skip the H1 write — fail safe.
-    let createdFile: TFile | null = null;
+    // rewriting their H1 would corrupt them. Ambiguous matches fail visibly
+    // rather than choosing whichever event arrived last.
+    const createdFiles = new Map<string, TFile>();
     const captureCreate = this.view.app.vault.on("create", (f) => {
       if (
         f instanceof TFile &&
         f.extension === "md" &&
-        f.basename.startsWith(title)
+        matchesCreatedCardBasename(f.basename, title)
       ) {
-        createdFile = f;
+        createdFiles.set(f.path, f);
       }
     });
 
     try {
       await this.view.createFileForView(title, overrides);
-      if (
-        this.view.config.get("cardTitleProperty") === "file.h1" &&
-        createdFile
-      ) {
+      if (this.view.config.get("cardTitleProperty") === "file.h1") {
+        if (createdFiles.size !== 1) {
+          throw new Error(
+            `Expected one created card for "${title}", found ${createdFiles.size}`,
+          );
+        }
+        const createdFile = createdFiles.values().next().value;
+        if (!(createdFile instanceof TFile)) {
+          throw new Error(`Could not identify the created card for "${title}"`);
+        }
         await this.view.app.vault.process(createdFile, (content) =>
-          /^#\s.*$/m.test(content)
-            ? content.replace(/^#\s.*$/m, `# ${title}`)
-            : `${content.replace(/\s+$/, "")}\n\n# ${title}\n`,
+          withFirstH1(content, title),
         );
       }
     } catch (err) {

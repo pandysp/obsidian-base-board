@@ -28,6 +28,9 @@ export const CONFIG_KEY_COVER_PROPERTY = "cardCoverProperty";
 /** Key used by BasesViewConfig.set/get to persist if new cards should be added to the top in the .base file. */
 export const CONFIG_KEY_ADD_TO_TOP = "newCardsToTop";
 
+/** Frontmatter property set to true when a formula-grouped card moves to Done. */
+export const CONFIG_KEY_FORMULA_DONE_PROPERTY = "formulaDoneProperty";
+
 /**
  * Regex matching characters that are invalid in file/folder names.
  * Used when sanitizing user input before creating vault items.
@@ -40,4 +43,32 @@ export const UNSAFE_FILENAME_CHARS = /[\\/:*?"<>|]/g;
  */
 export function sanitizeFilename(name: string): string {
   return name.replace(UNSAFE_FILENAME_CHARS, "");
+}
+
+export function normalizeFormulaDoneProperty(value: unknown): string | null {
+  if (typeof value !== "string" || !value.trim()) return null;
+  const property = value.trim();
+  const normalized = property.startsWith("note.")
+    ? property.slice(5)
+    : property;
+  if (normalized === "__proto__" || normalized === "constructor") return null;
+  return normalized;
+}
+
+/** Match the filename created for a title, including Obsidian's numeric suffix. */
+export function matchesCreatedCardBasename(
+  basename: string,
+  expected: string,
+): boolean {
+  if (!expected) return false;
+  if (basename === expected) return true;
+  if (!basename.startsWith(`${expected} `)) return false;
+  return /^\d+$/.test(basename.slice(expected.length + 1));
+}
+
+/** Replace the first H1, or append one when the note has none. */
+export function withFirstH1(content: string, title: string): string {
+  return /^#\s.*$/m.test(content)
+    ? content.replace(/^#\s.*$/m, () => `# ${title}`)
+    : `${content.replace(/\s+$/, "")}\n\n# ${title}\n`;
 }

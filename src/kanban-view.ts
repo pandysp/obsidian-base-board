@@ -36,6 +36,8 @@ import {
   CONFIG_KEY_WIP_LIMITS,
   CONFIG_KEY_COVER_PROPERTY,
   CONFIG_KEY_ADD_TO_TOP,
+  CONFIG_KEY_FORMULA_DONE_PROPERTY,
+  normalizeFormulaDoneProperty,
 } from "./constants";
 
 interface BoardScrollState {
@@ -234,6 +236,12 @@ export class KanbanView extends BasesView implements HoverParent {
    * built-in structural property on the config object, so we access it
    * directly from the config's internal representation.
    */
+  public getFormulaDoneProperty(): string | null {
+    return normalizeFormulaDoneProperty(
+      this.config?.get(CONFIG_KEY_FORMULA_DONE_PROPERTY),
+    );
+  }
+
   public getGroupByProperty(): string | null {
     const cfg = this.config as {
       groupBy?: { property?: string };
@@ -749,6 +757,9 @@ export class KanbanView extends BasesView implements HoverParent {
       throw new Error("Cannot move a card without a group by property");
     }
     const formulaGroup = groupByProp.startsWith("formula.");
+    const formulaDoneProperty = formulaGroup
+      ? this.getFormulaDoneProperty()
+      : null;
 
     // Snapshot the selection NOW, before any async work or re-render can clear it
     const selectedSnapshot = new Set(this.selectedCards);
@@ -774,7 +785,7 @@ export class KanbanView extends BasesView implements HoverParent {
 
     const pathsToMove = isMultiDrag ? [filePath, ...otherSelected] : [filePath];
     if (
-      formulaGroup &&
+      formulaDoneProperty &&
       targetColumnName !== "Done" &&
       pathsToMove.some(
         (path) => this.getCardSourceColumn(path) !== targetColumnName,
@@ -798,8 +809,8 @@ export class KanbanView extends BasesView implements HoverParent {
           return this.app.fileManager.processFrontMatter(
             file,
             (fm: Record<string, unknown>) => {
-              if (formulaGroup) {
-                fm.done = true;
+              if (formulaDoneProperty) {
+                fm[formulaDoneProperty] = true;
               } else {
                 this.applyGroupByValue(fm, groupByProp, targetColumnName);
               }
@@ -810,7 +821,7 @@ export class KanbanView extends BasesView implements HoverParent {
 
         // 2. Update only the moved cards when the column already uses string
         // fractional keys. Numeric legacy columns are migrated once, in DOM order.
-        if (!formulaGroup) {
+        if (!formulaDoneProperty) {
           await this.writeCardOrder(fullOrderedPaths, pathsToMove);
         }
       });
