@@ -181,27 +181,7 @@ export class CardManager {
           return;
         }
 
-        const openBehavior = this.view.getCardOpenBehavior();
-        if (openBehavior === "split") {
-          if (
-            this.view.detailLeaf &&
-            this.view.isLeafAttached(this.view.detailLeaf)
-          ) {
-            void this.view.detailLeaf.openFile(file);
-          } else {
-            this.view.detailLeaf = this.view.app.workspace.getLeaf(
-              "split",
-              "vertical",
-            );
-            void this.view.detailLeaf.openFile(file);
-          }
-        } else if (openBehavior === "tab") {
-          void this.view.app.workspace.getLeaf("tab").openFile(file);
-        } else if (openBehavior === "active") {
-          void this.view.app.workspace.getLeaf(false).openFile(file);
-        } else {
-          new CardDetailModal(this.view.app, file, this.view).open();
-        }
+        this.openCard(file);
       });
 
       // Middle-click → always open in new tab
@@ -479,6 +459,30 @@ export class CardManager {
     return chip;
   }
 
+  private openCard(file: TFile): void {
+    const openBehavior = this.view.getCardOpenBehavior();
+    if (openBehavior === "split") {
+      if (
+        this.view.detailLeaf &&
+        this.view.isLeafAttached(this.view.detailLeaf)
+      ) {
+        void this.view.detailLeaf.openFile(file);
+      } else {
+        this.view.detailLeaf = this.view.app.workspace.getLeaf(
+          "split",
+          "vertical",
+        );
+        void this.view.detailLeaf.openFile(file);
+      }
+    } else if (openBehavior === "tab") {
+      void this.view.app.workspace.getLeaf("tab").openFile(file);
+    } else if (openBehavior === "active") {
+      void this.view.app.workspace.getLeaf(false).openFile(file);
+    } else {
+      new CardDetailModal(this.view.app, file, this.view).open();
+    }
+  }
+
   private showCardActionMenu(
     anchorEl: HTMLElement,
     filePath: string,
@@ -488,29 +492,7 @@ export class CardManager {
     if (!file || !(file instanceof TFile)) return;
 
     const menu = new Menu();
-    const openCard = () => {
-      const openBehavior = this.view.getCardOpenBehavior();
-      if (openBehavior === "split") {
-        if (
-          this.view.detailLeaf &&
-          this.view.isLeafAttached(this.view.detailLeaf)
-        ) {
-          void this.view.detailLeaf.openFile(file);
-        } else {
-          this.view.detailLeaf = this.view.app.workspace.getLeaf(
-            "split",
-            "vertical",
-          );
-          void this.view.detailLeaf.openFile(file);
-        }
-      } else if (openBehavior === "tab") {
-        void this.view.app.workspace.getLeaf("tab").openFile(file);
-      } else if (openBehavior === "active") {
-        void this.view.app.workspace.getLeaf(false).openFile(file);
-      } else {
-        new CardDetailModal(this.view.app, file, this.view).open();
-      }
-    };
+    const openCard = () => this.openCard(file);
 
     menu.addItem((item) => {
       item
